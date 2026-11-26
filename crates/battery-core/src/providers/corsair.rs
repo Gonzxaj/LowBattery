@@ -12,7 +12,6 @@ use crate::{BatteryStatus, Charge, DeviceKind};
 
 pub const VID: u16 = 0x1B1C;
 const TIMEOUT_MS: u64 = 300;
-const PADS: [usize; 2] = [64, 32];
 
 const VOID_PIDS: &[u16] = &[
     0x1B1C, 0x1B27, 0x0A14, 0x0A16, 0x0A17, 0x0A1D, 0x0A1A, 0x1B2A, 0x1B23, 0x1B29, 0x0A55, 0x0A51, 0x0A52, 0x0A38,
@@ -30,7 +29,7 @@ pub fn supported(vid: u16, pid: u16) -> bool {
 // --- Void family -----------------------------------------------------------------
 
 fn void_poll(io: &dyn HidIo) -> Option<BatteryStatus> {
-    query(io, &[0xC9, 0x64], &PADS, TIMEOUT_MS, |r| {
+    query(io, &[0xC9, 0x64], &[2, 64, 32], TIMEOUT_MS, |r| {
         if r.len() < 5 || r[4] > 5 || (r[2] & 0x7F) > 100 {
             return None;
         }
@@ -63,7 +62,7 @@ fn bragi_get(io: &dyn HidIo, target: u8, prop: u8) -> Option<u32> {
         &[0x00, target, 0x02, prop],
     ];
     for req in variants {
-        let found = query(io, req, &PADS, TIMEOUT_MS, |r| {
+        let found = query(io, req, &[req.len(), 64, 32], TIMEOUT_MS, |r| {
             for o in 0..=2usize {
                 if r.len() >= o + 7 && r[o] == source && r[o + 1] == 0x02 && r[o + 2] == 0x00 {
                     let v = u32::from_le_bytes([r[o + 3], r[o + 4], r[o + 5], r[o + 6]]);

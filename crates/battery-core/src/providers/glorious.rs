@@ -132,8 +132,8 @@ fn parse(r: &[u8]) -> Option<(u8, u8, u8)> {
     None
 }
 
-fn request() -> [u8; 65] {
-    let mut w = [0u8; 65];
+fn request() -> [u8; 7] {
+    let mut w = [0u8; 7];
     w[3] = 0x02;
     w[4] = 0x02;
     w[6] = 0x83;

@@ -25,8 +25,8 @@ pub fn supported(vid: u16, pid: u16) -> bool {
     vid == VID && product(pid).is_some()
 }
 
-fn request() -> [u8; 32] {
-    let mut req = [0u8; 32];
+fn request() -> [u8; 5] {
+    let mut req = [0u8; 5];
     req[0] = 0x05;
     req[1] = 0x15;
     req[4] = 0x01;

@@ -22,7 +22,7 @@ pub fn cyclone_supported(vid: u16, pid: u16) -> bool {
 }
 
 pub fn poll_nova(io: &dyn HidIo, cable: bool) -> Option<BatteryStatus> {
-    query(io, &[0x00, 0x01, 0x01], &[8], 800, |r| {
+    query(io, &[0x00, 0x01, 0x01], &[3, 8], 800, |r| {
         // Skip unsolicited F4 00 state frames and anything not starting 01.
         if r.len() < 19 || r[0] != 0x01 {
             return None;
@@ -50,7 +50,7 @@ pub fn poll_nova(io: &dyn HidIo, cable: bool) -> Option<BatteryStatus> {
 }
 
 pub fn poll_cyclone2(io: &dyn HidIo) -> Option<BatteryStatus> {
-    query(io, &[0x0F, 0x03], &[13, 8], 1500, |r| {
+    query(io, &[0x0F, 0x03], &[2, 13, 8], 1500, |r| {
         // Report id 0x12 at [0]; fields at absolute [35]/[36]. Tolerate a
         // stack that strips the id (fields shift to [34]/[35]).
         let b = if r.first() == Some(&0x12) { &r[1..] } else { r };

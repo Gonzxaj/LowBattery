@@ -17,8 +17,8 @@ pub fn supported(vid: u16, pid: u16) -> bool {
     vid == VID && pid == PID
 }
 
-fn request(cmd: u8, target: u8) -> [u8; 64] {
-    let mut req = [0u8; 64];
+fn request(cmd: u8, target: u8) -> [u8; 3] {
+    let mut req = [0u8; 3];
     req[0] = 0xA1;
     req[1] = cmd;
     req[2] = target;

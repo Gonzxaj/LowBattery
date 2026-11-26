@@ -139,9 +139,8 @@ pub fn poll_ajazz(io: &dyn HidIo, receiver: bool) -> Option<(BatteryStatus, Stri
 // ---------- AJAZZ AJ-series (3151, FFFF:0002, 65-byte feature) ----------
 
 pub fn poll_ajazz_aj(io: &dyn HidIo) -> Option<BatteryStatus> {
-    let mut req = vec![0u8; 65];
-    req[1] = 0xF7; // status poll: brings the 2.4 GHz telemetry link up
-    let pct = feature_exchange(io, &req, 8, 30, 65, |r| {
+    // Status poll: brings the 2.4 GHz telemetry link up.
+    let pct = feature_exchange(io, &[0x00, 0xF7], 8, 30, 65, |r| {
         (r.len() >= 4 && r[0] == 0x05 && r[1] == 0 && r[2] == 0 && r[3] <= 100).then_some(r[3])
     })?;
     Some(BatteryStatus {
@@ -274,33 +273,24 @@ pub fn poll_w1(io: &dyn HidIo, readers: &[&dyn HidIo], cable: bool) -> Option<Ba
 
 // ---------- Delux M800 Pro (248A:5B2E/5B2F, FF00:0001, feature 0C) ----------
 
-pub fn delux_request(seq: u8) -> Vec<u8> {
-    let mut req = vec![0u8; 33];
-    req[0] = 0x0C;
-    req[1] = 0x01;
-    req[2] = 0x20;
-    req[4] = seq;
-    req
+fn delux_request(seq: u8) -> [u8; 5] {
+    [0x0C, 0x01, 0x20, 0, seq]
 }
 
 pub fn poll_delux(io: &dyn HidIo, seq: &mut u8, receiver: bool) -> Option<BatteryStatus> {
-    io.send_feature(&delux_request(*seq)).ok()?;
+    crate::hid::send_feature_report(io, &delux_request(*seq), 33).ok()?;
     *seq = seq.wrapping_add(1);
     std::thread::sleep(Duration::from_millis(20));
-    let mut r = vec![0u8; 33];
-    r[0] = 0x0C;
-    let n = io.get_feature(&mut r).ok()?;
+    let (mut r, n) = crate::hid::get_feature_report(io, 0x0C, 33).ok()?;
     if n < 20 || r[0] != 0x0C || r[2] != 0x20 {
         return None;
     }
     // The dongle sometimes needs a second read when r[6] == 0.
     if receiver && r[6] == 0 {
-        io.send_feature(&delux_request(*seq)).ok()?;
+        crate::hid::send_feature_report(io, &delux_request(*seq), 33).ok()?;
         *seq = seq.wrapping_add(1);
         std::thread::sleep(Duration::from_millis(20));
-        let mut r2 = vec![0u8; 33];
-        r2[0] = 0x0C;
-        if let Ok(n2) = io.get_feature(&mut r2) {
+        if let Ok((r2, n2)) = crate::hid::get_feature_report(io, 0x0C, 33) {
             if n2 >= 20 && r2[0] == 0x0C && r2[2] == 0x20 {
                 r = r2;
             }
@@ -604,9 +594,12 @@ mod tests {
 
     #[test]
     fn delux_request_layout() {
-        let r = delux_request(7);
-        assert_eq!((r[0], r[1], r[2], r[4]), (0x0C, 0x01, 0x20, 7));
-        assert_eq!(r.len(), 33);
+        let io = FakeHid::new(|r| {
+            assert_eq!((r[0], r[1], r[2], r[4]), (0x0C, 0x01, 0x20, 7));
+            assert_eq!(r.len(), 33);
+            vec![]
+        });
+        assert!(poll_delux(&io, &mut 7, false).is_none());
     }
 
     #[test]

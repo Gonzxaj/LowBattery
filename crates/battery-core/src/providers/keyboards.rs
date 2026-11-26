@@ -20,10 +20,7 @@ const ASLEEP: u8 = 0xFF;
 /// Reply: [04, 00, 00, 1A|FF, 06, 00, 00, 00, level, charge, ...].
 /// None = no valid answer (not this protocol, or I/O failure).
 pub fn query(io: &dyn HidIo) -> Option<BatteryStatus> {
-    let mut req = [0u8; 64];
-    req[0] = REPORT;
-    req[3..5].copy_from_slice(&CMD);
-    io.write(&req).ok()?;
+    crate::hid::write_report(io, &[REPORT, 0, 0, CMD[0], CMD[1]], 64).ok()?;
     // Other reports on this interface (keys, media) are skipped by read_matching.
     read_matching(io, 500, |r| {
         if r.len() < 10 || r[0] != REPORT || r[4] != CMD[1] {

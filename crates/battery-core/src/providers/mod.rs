@@ -139,3 +139,48 @@ pub fn all() -> Vec<Box<dyn BatteryProvider>> {
         vec![Box::new(demo::Demo::default())]
     }
 }
+
+/// Vendors with a dedicated provider covering the whole VID.
+pub const VENDORS: [u16; 3] = [logitech::VID, steelseries::VID, razer::VID];
+
+/// True when a dedicated provider speaks for this USB id: a whole vendor
+/// (logitech/steelseries/razer) or a listed model on a shared VID (Sony pads,
+/// HP/Kingston HyperX, Corsair, Cooler Master). The generic fallbacks and the
+/// unsupported-device report skip claimed ids so nothing shows twice.
+pub fn claimed(vid: u16, pid: u16) -> bool {
+    VENDORS.contains(&vid)
+        || (vid == playstation::VID && playstation::PIDS.contains(&pid))
+        || (vid == coolermaster::VID && coolermaster::PIDS.contains(&pid))
+        || hyperx::supported(vid, pid)
+        || (vid == corsair::VID && corsair::supported(vid, pid))
+        || jabra::supported(vid, pid)
+        || jbl::supported(vid, pid)
+        || fractal::supported(vid, pid)
+        || sony_inzone::supported(vid, pid)
+        || glorious::supported(vid, pid)
+        || kysona::supported(vid, pid)
+        || pulsar::supported(vid, pid)
+        || atk_bitmouse::supported(vid, pid)
+        || lamzu::supported(vid, pid)
+        || keychron::supported(vid, pid)
+        || keychron::nape_supported(vid, pid)
+        || mchose::mchose_supported(vid, pid)
+        || mchose::g3_supported(vid, pid)
+        || nordic::supported(vid, pid)
+        || dareu::supported(vid, pid)
+        || areson::supported(vid, pid)
+        || flydigi::supported(vid, pid)
+        || sonix::supported(vid, pid)
+        || royal_kludge::supported(vid, pid)
+        || rongyuan::supported(vid, pid)
+        || endgame::supported(vid, pid)
+        || gamesir::nova_supported(vid, pid)
+        || gamesir::cyclone_supported(vid, pid)
+        || (vid == zowie::VID)
+        || rapoo::supported(vid, pid)
+        || aula::supported(vid, pid)
+        || fantech::supported(vid, pid)
+        || rog::supported(vid, pid)
+        || razer::headsets::supported(vid, pid)
+        || other_mice::supported(vid, pid)
+}

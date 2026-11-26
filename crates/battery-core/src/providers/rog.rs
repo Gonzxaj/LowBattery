@@ -106,7 +106,7 @@ pub fn supported(vid: u16, pid: u16) -> bool {
 fn query_model(io: &dyn HidIo, m: &Model) -> Option<BatteryStatus> {
     let sub = if m.keyboard { 0x01 } else { 0x07 };
     let req = [m.report_id, 0x12, sub];
-    query(io, &req, &[16, 64], 500, move |r| {
+    query(io, &req, &[req.len(), 16, 64], 500, move |r| {
         // Normalize: unnumbered stacks lack the report-id slot.
         let r: Vec<u8> = if m.report_id == 0 && r.first() != Some(&0) { std::iter::once(0).chain(r.iter().copied()).collect() } else { r.to_vec() };
         if r.len() < 12 {
@@ -141,7 +141,7 @@ fn query_model(io: &dyn HidIo, m: &Model) -> Option<BatteryStatus> {
 /// Pelta headset: report CC on FF00:0001 iface 3; [5]=sleep,[6]=% (FE=?)
 /// [7]=low alert; cmd 08 -> [5]=charging. Asleep on FF AA.
 fn poll_pelta(io: &dyn HidIo) -> Option<BatteryStatus> {
-    let r = query(io, &[0xCC, 0x12, 0x07], &[64], 1200, |r| {
+    let r = query(io, &[0xCC, 0x12, 0x07], &[3, 64], 1200, |r| {
         (r.len() >= 8 && r[0] == 0xCC && r[1] == 0x12 && r[2] == 0x07).then(|| r.to_vec())
     })
     .ok()
@@ -151,7 +151,7 @@ fn poll_pelta(io: &dyn HidIo) -> Option<BatteryStatus> {
     }
     let pct = r[6];
     let level = (pct <= 100).then_some(pct);
-    let charging = query(io, &[0xCC, 0x12, 0x08], &[64], 1200, |r| {
+    let charging = query(io, &[0xCC, 0x12, 0x08], &[3, 64], 1200, |r| {
         (r.len() >= 8 && r[0] == 0xCC && r[1] == 0x12 && r[2] == 0x08).then(|| r[5] == 1)
     })
     .ok()
@@ -168,7 +168,7 @@ fn poll_pelta(io: &dyn HidIo) -> Option<BatteryStatus> {
 /// 4-byte slots from byte 5.
 pub fn omni_pids(io: &dyn HidIo) -> Vec<u16> {
     let mut out = Vec::new();
-    if let Ok(Some(r)) = query(io, &[0x01, 0xA0, 0x00], &[16, 64], 500, |r| {
+    if let Ok(Some(r)) = query(io, &[0x01, 0xA0, 0x00], &[3, 16, 64], 500, |r| {
         (r.len() >= 6 && r[1] == 0xA0).then(|| r.to_vec())
     }) {
         for at in (5..r.len().saturating_sub(1)).step_by(4) {

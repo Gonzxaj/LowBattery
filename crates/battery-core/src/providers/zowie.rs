@@ -66,7 +66,7 @@ impl ChargeTrend {
 
 /// EC-CW: write [00 A5 03], read [mV lo][mV hi][percent].
 pub fn poll_cw(io: &dyn HidIo, cable: bool) -> Option<BatteryStatus> {
-    let r = query(io, &[0x00, 0xA5, 0x03], &[64, 3], 1000, |r| {
+    let r = query(io, &[0x00, 0xA5, 0x03], &[3, 64, 3], 1000, |r| {
         (r.len() >= 3).then(|| r[..r.len().min(8)].to_vec())
     })
     .ok()

@@ -119,13 +119,16 @@ mod win {
             let mut caps = self.caps.lock().unwrap();
             let mut out: Vec<Device> = Vec::new();
             for d in crate::hid::native::enumerate().iter() {
-                if crate::diag::claimed(d.vendor_id(), d.product_id()) {
+                if crate::providers::claimed(d.vendor_id(), d.product_id()) {
                     continue;
                 }
                 let path = d.path().to_string_lossy().into_owned();
                 let cap = *caps.entry(path.clone()).or_insert_with(|| find_cap(&path));
                 let Some(cap) = cap else { continue };
-                let id = format!("hid:{}", crate::diag::usb_key(&path).unwrap_or_else(|| path.clone()));
+                let id = format!(
+                    "hid:{}",
+                    crate::usb::usb_key(&path).unwrap_or_else(|| path.clone())
+                );
                 if out.iter().any(|o| o.id == id) {
                     continue; // one card per physical device
                 }

@@ -31,10 +31,7 @@ pub fn supported(vid: u16, pid: u16) -> bool {
 
 /// Query once; returns the 7+ byte reply (any report-id alignment).
 pub fn poll(io: &dyn HidIo) -> Option<Vec<u8>> {
-    let mut req = vec![0u8; 16];
-    req[0] = 0x00;
-    req[1] = 0xF7;
-    feature_exchange(io, &req, 3, 20, 16, |r| {
+    feature_exchange(io, &[0x00, 0xF7], 3, 20, 16, |r| {
         // Reply payload may sit at offset 0 or 1 (report id byte).
         for off in 0..=1usize {
             if r.len() >= off + 7

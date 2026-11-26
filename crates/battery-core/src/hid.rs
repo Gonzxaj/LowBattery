@@ -14,7 +14,7 @@ pub trait HidIo {
 }
 
 /// Zero-pad an output report (report id first) to `len` total bytes.
-pub fn pad_report(data: &[u8], len: usize) -> Vec<u8> {
+fn pad_report(data: &[u8], len: usize) -> Vec<u8> {
     let mut v = data.to_vec();
     v.resize(len.max(v.len()), 0);
     v
@@ -22,18 +22,22 @@ pub fn pad_report(data: &[u8], len: usize) -> Vec<u8> {
 
 /// Write `req` (report id first) and read until `accept` matches. Some stacks
 /// require the output report to have its exact descriptor length, which hidapi
-/// does not expose; `pads` are extra total sizes retried when the bare request
-/// gets no answer. Write errors on a wrong size just move to the next pad.
+/// does not expose. Report sizes are tried in order; an empty list uses the
+/// request length. A failed write moves to the next size.
 pub fn query<T>(
     io: &dyn HidIo,
     req: &[u8],
-    pads: &[usize],
+    sizes: &[usize],
     timeout_ms: u64,
     mut accept: impl FnMut(&[u8]) -> Option<T>,
 ) -> io::Result<Option<T>> {
-    for size in std::iter::once(req.len()).chain(pads.iter().copied()) {
-        let out = pad_report(req, size);
-        if io.write(&out).is_err() {
+    let sizes = if sizes.is_empty() {
+        &[req.len()][..]
+    } else {
+        sizes
+    };
+    for &size in sizes {
+        if write_report(io, req, size).is_err() {
             continue;
         }
         if let Some(v) = read_matching(io, timeout_ms, &mut accept)? {
@@ -41,6 +45,24 @@ pub fn query<T>(
         }
     }
     Ok(None)
+}
+
+pub(crate) fn write_report(io: &dyn HidIo, req: &[u8], size: usize) -> io::Result<()> {
+    io.write(&pad_report(req, size))
+}
+
+pub(crate) fn send_feature_report(io: &dyn HidIo, req: &[u8], size: usize) -> io::Result<()> {
+    io.send_feature(&pad_report(req, size))
+}
+
+pub(crate) fn get_feature_report(
+    io: &dyn HidIo,
+    report_id: u8,
+    size: usize,
+) -> io::Result<(Vec<u8>, usize)> {
+    let mut report = pad_report(&[report_id], size);
+    let len = io.get_feature(&mut report)?;
+    Ok((report, len))
 }
 
 /// Send a feature report (`req[0]` = report id) then poll feature reads until
@@ -55,7 +77,7 @@ pub fn feature_exchange<T>(
     size: usize,
     mut accept: impl FnMut(&[u8]) -> Option<T>,
 ) -> Option<T> {
-    io.send_feature(req).ok()?;
+    send_feature_report(io, req, size).ok()?;
     let mut buf = vec![0u8; size];
     for _ in 0..reads {
         std::thread::sleep(std::time::Duration::from_millis(delay_ms));
@@ -198,5 +220,26 @@ pub mod native {
         fn get_feature(&self, buf: &mut [u8]) -> io::Result<usize> {
             self.0.get_feature_report(buf).map_err(err)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::providers::fake::FakeHid;
+
+    #[test]
+    fn query_writes_payload_at_requested_size() {
+        let io = FakeHid::new(|request| {
+            assert_eq!(request, &[0x05, 0xA1, 0, 0]);
+            vec![vec![0x42]]
+        });
+        assert_eq!(
+            query(&io, &[0x05, 0xA1], &[4], 100, |reply| reply
+                .first()
+                .copied())
+            .unwrap(),
+            Some(0x42)
+        );
     }
 }

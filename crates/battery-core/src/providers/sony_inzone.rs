@@ -82,9 +82,9 @@ fn parse_event(b: &[u8]) -> Option<Event> {
     })
 }
 
-/// 64-byte battery GET command (HCI command 0xFC00, event 04 / type 01).
-fn request(tid: u16) -> [u8; 64] {
-    let mut req = [0u8; 64];
+/// Battery GET payload (HCI command 0xFC00, event 04 / type 01).
+fn request(tid: u16) -> [u8; 14] {
+    let mut req = [0u8; 14];
     req[0] = 0x02;
     req[1] = 12; // HCI byte count (no payload)
     req[2] = 0x01; // HCI command
@@ -105,7 +105,7 @@ fn request(tid: u16) -> [u8; 64] {
 /// in the case" and report asleep, headsets report nothing new.
 fn battery(io: &dyn HidIo, m: &Model) -> Option<BatteryStatus> {
     let tid = TID.fetch_add(1, Ordering::Relaxed);
-    let payload = query(io, &request(tid), &[], TIMEOUT_MS, |r| {
+    let payload = query(io, &request(tid), &[64], TIMEOUT_MS, |r| {
         let e = parse_event(r)?;
         if e.id != 0x04 || e.tid != tid || e.payload.len() < m.min_payload {
             return None;

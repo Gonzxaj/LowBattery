@@ -2,15 +2,21 @@
 //! peripheral is missing. No network, no API: the log file is the channel.
 
 use crate::monitor::DeviceState;
+use crate::providers::claimed;
+#[cfg(any(windows, target_os = "linux"))]
+use crate::providers::VENDORS;
+#[cfg(windows)]
+use crate::usb::usb_key;
+use crate::usb::usb_keys;
 use crate::{Device, DeviceKind};
 use serde_json::{json, Value};
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::rc::Rc;
 
 thread_local! {
-    /// Per-poll memos. `Monitor::poll` bumps the HID epoch once per cycle
-    /// (`hid::native::refresh`), so `candidates()` and `usb_keys()` build
+    /// Per-poll candidate memo. `Monitor::poll` bumps the HID epoch once per cycle
+    /// (`hid::native::refresh`), so `candidates()` builds
     /// once per poll instead of once per caller. Standalone callers that
     /// never refresh just keep epoch 0 and memoize forever — same staleness
     /// the HID snapshot itself already has off the monitor thread.
@@ -21,7 +27,6 @@ thread_local! {
 struct PollMemo {
     epoch: Option<u64>,
     candidates: Option<Rc<Vec<Candidate>>>,
-    keys: HashMap<String, Vec<String>>,
 }
 
 #[cfg(any(windows, target_os = "linux"))]
@@ -43,7 +48,6 @@ fn with_memo<T>(f: impl FnOnce(&mut PollMemo) -> T) -> T {
         if m.epoch != Some(epoch) {
             m.epoch = Some(epoch);
             m.candidates = None;
-            m.keys.clear();
         }
         f(&mut m)
     })
@@ -75,89 +79,6 @@ pub fn diagnostics() -> Value {
     }
     #[cfg(not(any(windows, target_os = "linux")))]
     json!({ "hid": [], "bluetooth": [] })
-}
-
-/// Vendors with a dedicated provider covering the whole VID.
-pub const VENDORS: [u16; 3] = [crate::providers::logitech::VID, crate::providers::steelseries::VID, crate::providers::razer::VID];
-
-/// True when a dedicated provider speaks for this USB id: a whole vendor
-/// (logitech/steelseries/razer) or a listed model on a shared VID (Sony pads,
-/// HP/Kingston HyperX, Corsair, Cooler Master). The generic fallbacks and the
-/// unsupported-device report skip claimed ids so nothing shows twice.
-pub fn claimed(vid: u16, pid: u16) -> bool {
-    VENDORS.contains(&vid)
-        || (vid == crate::providers::playstation::VID && crate::providers::playstation::PIDS.contains(&pid))
-        || (vid == crate::providers::coolermaster::VID && crate::providers::coolermaster::PIDS.contains(&pid))
-        || crate::providers::hyperx::supported(vid, pid)
-        || (vid == crate::providers::corsair::VID && crate::providers::corsair::supported(vid, pid))
-        || crate::providers::jabra::supported(vid, pid)
-        || crate::providers::jbl::supported(vid, pid)
-        || crate::providers::fractal::supported(vid, pid)
-        || crate::providers::sony_inzone::supported(vid, pid)
-        || crate::providers::glorious::supported(vid, pid)
-        || crate::providers::kysona::supported(vid, pid)
-        || crate::providers::pulsar::supported(vid, pid)
-        || crate::providers::atk_bitmouse::supported(vid, pid)
-        || crate::providers::lamzu::supported(vid, pid)
-        || crate::providers::keychron::supported(vid, pid)
-        || crate::providers::keychron::nape_supported(vid, pid)
-        || crate::providers::mchose::mchose_supported(vid, pid)
-        || crate::providers::mchose::g3_supported(vid, pid)
-        || crate::providers::nordic::supported(vid, pid)
-        || crate::providers::dareu::supported(vid, pid)
-        || crate::providers::areson::supported(vid, pid)
-        || crate::providers::flydigi::supported(vid, pid)
-        || crate::providers::sonix::supported(vid, pid)
-        || crate::providers::royal_kludge::supported(vid, pid)
-        || crate::providers::rongyuan::supported(vid, pid)
-        || crate::providers::endgame::supported(vid, pid)
-        || crate::providers::gamesir::nova_supported(vid, pid)
-        || crate::providers::gamesir::cyclone_supported(vid, pid)
-        || (vid == crate::providers::zowie::VID)
-        || crate::providers::rapoo::supported(vid, pid)
-        || crate::providers::aula::supported(vid, pid)
-        || crate::providers::fantech::supported(vid, pid)
-        || crate::providers::rog::supported(vid, pid)
-        || crate::providers::razer::headsets::supported(vid, pid)
-        || crate::providers::other_mice::supported(vid, pid)
-}
-
-/// USB `vid_xxxx&pid_xxxx` key of a Windows HID path, lower-case.
-pub fn usb_key(path: &str) -> Option<String> {
-    let p = path.to_ascii_lowercase();
-    let i = p.find("vid_")?;
-    let key = p.get(i..i + 17)?; // "vid_046d&pid_c54d"
-    (key.as_bytes()[8] == b'&' && key[9..].starts_with("pid_")).then(|| key.to_string())
-}
-
-/// Every USB key in a locator. Windows HID paths carry `vid_xxxx&pid_xxxx`;
-/// Linux sysfs paths name each HID node `BBBB:VVVV:PPPP.NNNN` (a receiver
-/// and its paired device both appear), and `/dev/hidrawN` resolves to one.
-pub fn usb_keys(locator: &str) -> Vec<String> {
-    with_memo(|m| {
-        if let Some(k) = m.keys.get(locator) {
-            return k.clone();
-        }
-        let v = usb_keys_fresh(locator);
-        m.keys.insert(locator.to_string(), v.clone());
-        v
-    })
-}
-
-fn usb_keys_fresh(locator: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    for field in locator.split('\t') {
-        out.extend(usb_key(field));
-        let sys = field.strip_prefix("/dev/").and_then(|n| std::fs::canonicalize(format!("/sys/class/hidraw/{n}")).ok());
-        let path = sys.map_or_else(|| field.to_string(), |p| p.to_string_lossy().into_owned());
-        for seg in path.split('/') {
-            let b = seg.as_bytes();
-            if b.len() == 19 && b[4] == b':' && b[9] == b':' && b[14] == b'.' && seg.is_ascii() {
-                out.push(format!("vid_{}&pid_{}", seg[5..9].to_ascii_lowercase(), seg[10..14].to_ascii_lowercase()));
-            }
-        }
-    }
-    out
 }
 
 /// Logs, once per run, every keyboard / mouse / gamepad / headset-like HID
@@ -295,14 +216,6 @@ const PERIPHERAL: [&str; 5] = ["0001/0002", "0001/0004", "0001/0005", "0001/0006
 #[cfg(test)]
 mod tests {
     #[test]
-    fn usb_key_from_windows_paths() {
-        let p = r"\\?\HID#VID_046D&PID_C54D&MI_02&Col02#8&2b2&0&0001#{4d1e55b2-f16f-11cf-88cb-001111000030}";
-        assert_eq!(super::usb_key(p).as_deref(), Some("vid_046d&pid_c54d"));
-        assert_eq!(super::usb_key("{f7a14153-b985-5303-bf2a-9b2455087e18}"), None);
-        assert_eq!(super::usb_key("vid_12"), None);
-    }
-
-    #[test]
     fn generic_receivers() {
         use crate::DeviceKind;
         // The YICHIP 3151:3020 mouse receiver seen on a real machine.
@@ -316,12 +229,5 @@ mod tests {
         assert!(!super::has_protocol(&c("vid_3151&pid_3020", "if1:ff00/000e")));
         assert!(super::has_protocol(&c("vid_320f&pid_5088", "if1:ff1c/0092"))); // silent FF1C keyboard
         assert!(super::has_protocol(&c("vid_046d&pid_c54d", "if2:0001/0002"))); // Logitech
-    }
-
-    #[test]
-    fn usb_keys_from_sysfs_paths() {
-        let p = "/sys/devices/pci0000:00/0000:00:14.0/usb1/1-2/1-2:1.2/0003:046D:C54D.0003/0003:046D:4082.0007/power_supply/hidpp_battery_0";
-        assert_eq!(super::usb_keys(p), ["vid_046d&pid_c54d", "vid_046d&pid_4082"]);
-        assert_eq!(super::usb_keys("1838\t/dev/hidraw-missing"), Vec::<String>::new());
     }
 }

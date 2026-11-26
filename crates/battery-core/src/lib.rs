@@ -6,6 +6,7 @@ pub mod diag;
 pub mod hid;
 pub mod monitor;
 pub mod providers;
+pub mod usb;
 
 use serde::{Deserialize, Serialize};
 

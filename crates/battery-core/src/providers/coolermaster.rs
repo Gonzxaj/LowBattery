@@ -13,7 +13,7 @@ pub const PIDS: [u16; 3] = [0x01B7, 0x0169, 0x0167];
 const USAGE_PAGE: u16 = 0xFF0A;
 const TIMEOUT_MS: u64 = 500;
 /// Output-report sizes retried when the bare request gets no answer.
-const PADS: [usize; 2] = [64, 32];
+const PADS: [usize; 3] = [4, 64, 32];
 
 fn model_name(pid: u16, model: u8) -> &'static str {
     if pid == 0x0169 || (pid == 0x01B7 && model == 0x50) {

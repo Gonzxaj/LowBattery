@@ -66,8 +66,7 @@ fn request() -> Vec<u8> {
 /// device does not answer / reports an error / an empty feature value.
 fn battery(io: &dyn HidIo) -> Option<BatteryStatus> {
     for size in FEAT_SIZES {
-        let req = crate::hid::pad_report(&request(), size);
-        if io.send_feature(&req).is_err() {
+        if crate::hid::send_feature_report(io, &request(), size).is_err() {
             continue;
         }
         let info = read_matching(io, TIMEOUT_MS, |r| {

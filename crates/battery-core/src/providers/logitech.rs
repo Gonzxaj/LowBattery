@@ -30,10 +30,10 @@ pub enum Error {
 /// One request/response on `feature_index`. Returns the 16 parameter bytes.
 pub fn request(io: &dyn HidIo, index: u8, feature_index: u8, function: u8, params: &[u8]) -> Result<[u8; 16], Error> {
     let fsw = (function << 4) | SW_ID;
-    let mut out = [0u8; 20];
-    out[..4].copy_from_slice(&[LONG, index, feature_index, fsw]);
-    out[4..4 + params.len()].copy_from_slice(params);
-    io.write(&out).map_err(|_| Error::Io)?;
+    assert!(params.len() <= 16);
+    let mut out = vec![LONG, index, feature_index, fsw];
+    out.extend_from_slice(params);
+    crate::hid::write_report(io, &out, 20).map_err(|_| Error::Io)?;
     let reply = read_matching(io, TIMEOUT_MS, |r| {
         // Bluetooth devices may answer with index ^ 0xFF (0x00 for 0xFF).
         if r.len() < 7 || !(r[0] == LONG || r[0] == SHORT) || (r[1] != index && r[1] != index ^ 0xFF) {

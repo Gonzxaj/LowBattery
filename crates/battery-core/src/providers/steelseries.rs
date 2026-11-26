@@ -3,7 +3,7 @@
 //! facts documented by HeadsetControl (GPL-3; no code taken from it).
 //! Read indexes assume hidapi semantics: report id 0 is stripped on read.
 
-use crate::hid::{read_matching, HidIo};
+use crate::hid::HidIo;
 use crate::{BatteryStatus, Charge, DeviceKind};
 
 pub const VID: u16 = 0x1038;
@@ -118,10 +118,7 @@ pub fn model(pid: u16) -> Option<&'static Model> {
 
 /// None = no (valid) answer in time.
 pub fn query(io: &dyn HidIo, m: &Model) -> Option<BatteryStatus> {
-    let mut out = m.request.to_vec();
-    out.resize(m.pad.max(out.len()), 0);
-    io.write(&out).ok()?;
-    read_matching(io, TIMEOUT_MS, |r| {
+    crate::hid::query(io, m.request, &[m.pad], TIMEOUT_MS, |r| {
         let genuine = r.len() >= m.min_reply && m.reply_prefix.is_none_or(|p| r[0] == p);
         genuine.then(|| (m.decode)(r))
     })

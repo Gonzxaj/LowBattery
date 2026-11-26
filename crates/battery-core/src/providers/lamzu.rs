@@ -19,8 +19,8 @@ pub fn supported(vid: u16, _pid: u16) -> bool {
     VIDS.contains(&vid)
 }
 
-fn request() -> [u8; 65] {
-    let mut w = [0u8; 65];
+fn request() -> [u8; 7] {
+    let mut w = [0u8; 7];
     w[3] = 0x02;
     w[4] = 0x02;
     w[6] = 0x83;

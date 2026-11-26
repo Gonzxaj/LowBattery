@@ -31,7 +31,7 @@ const TYPE_HEADSET: u8 = 0xF1;
 const GET_STATE: u8 = 0x21;
 const TIMEOUT_MS: u64 = 1000;
 /// Output report is at least 4 bytes; retry padded to plausible sizes.
-const PADS: [usize; 2] = [4, 64];
+const PADS: [usize; 3] = [3, 4, 64];
 
 pub fn supported(vid: u16, pid: u16) -> bool {
     vid == VID && PIDS.contains(&pid)

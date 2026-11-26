@@ -63,10 +63,14 @@ mod linux {
     /// SteelSeries models the hidraw provider already reads (kernel hid-steelseries
     /// also publishes some): one card per device.
     fn handled_elsewhere(dir: &Path) -> bool {
-        crate::diag::usb_keys(&dir.to_string_lossy()).iter().any(|k| {
-            let ss = format!("vid_{:04x}&pid_", crate::providers::steelseries::VID);
-            k.strip_prefix(&ss).and_then(|p| u16::from_str_radix(p, 16).ok()).is_some_and(|pid| crate::providers::steelseries::model(pid).is_some())
-        })
+        crate::usb::usb_keys(&dir.to_string_lossy())
+            .iter()
+            .any(|k| {
+                let ss = format!("vid_{:04x}&pid_", crate::providers::steelseries::VID);
+                k.strip_prefix(&ss)
+                    .and_then(|p| u16::from_str_radix(p, 16).ok())
+                    .is_some_and(|pid| crate::providers::steelseries::model(pid).is_some())
+            })
     }
 
     impl BatteryProvider for PowerSupply {

@@ -8,7 +8,7 @@
 //! Over Bluetooth the controller sends reduced reports until feature report
 //! 05 is read once, which is what games do too.
 
-use crate::hid::{HidIo, pad_report};
+use crate::hid::{get_feature_report, HidIo};
 use crate::{BatteryStatus, Charge, DeviceKind};
 
 pub const VID: u16 = 0x054C;
@@ -108,8 +108,7 @@ pub fn decode(pid: u16, bt: &mut bool, r: &[u8]) -> Option<Seen> {
 /// reports. Harmless over USB (games read it for calibration too).
 fn wake(io: &dyn HidIo) {
     for size in FEATURE_SIZES {
-        let mut buf = pad_report(&[0x05], size);
-        if io.get_feature(&mut buf).is_ok() {
+        if get_feature_report(io, 0x05, size).is_ok() {
             return;
         }
     }

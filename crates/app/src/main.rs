@@ -30,13 +30,13 @@ pub fn forward<T: Send + 'static>(handle: &AppHandle, next: Arc<dyn Fn() -> Opti
 /// UI-thread state. Cheap to clone (Rc / Signal handles).
 #[derive(Clone)]
 pub struct App {
-    pub config: Signal<Config>,
-    pub devices: Signal<Vec<DeviceState>>,
-    pub tab: Signal<u8>,
+    config: Signal<Config>,
+    devices: Signal<Vec<DeviceState>>,
+    tab: Signal<u8>,
     /// Persists across rebuilds; knows the real scroll range from the last paint.
-    pub scroll: creamui::ScrollController,
+    scroll: creamui::ScrollController,
     /// Decoded once; widgets only clone the Arc'd pixels.
-    pub logo: Option<creamui::ImageData>,
+    logo: Option<creamui::ImageData>,
     cmd: mpsc::Sender<Command>,
     handle: Rc<RefCell<Option<AppHandle>>>,
     main_win: Rc<RefCell<Option<WindowHandle>>>,
@@ -50,7 +50,40 @@ fn open(w: &Rc<RefCell<Option<WindowHandle>>>) -> Option<WindowHandle> {
     w.borrow().clone().filter(WindowHandle::is_open)
 }
 
+/// Adds `id` to `set` if absent, removes it otherwise.
+fn flip_id(set: &mut std::collections::BTreeSet<String>, id: &str) {
+    if !set.remove(id) {
+        set.insert(id.to_owned());
+    }
+}
+
 impl App {
+    fn dispatch(&self, action: ui::UiAction) {
+        use ui::UiAction::*;
+        match action {
+            SelectTab(idx) => {
+                self.tab.set(idx);
+                self.scroll.set(0.0);
+            }
+            Refresh => self.refresh(),
+            OpenLog => os::open_file(&logfile::path()),
+            SetPollInterval(secs) => self.set_config(|c| c.poll_secs = secs),
+            SetLowThreshold(threshold) => self.set_config(|c| c.low_threshold = threshold),
+            SetWidgetOpacity(opacity) => self.set_config(|c| c.widget.opacity = opacity),
+            SetLanguage(lang) => self.set_config(|c| c.lang = lang),
+            ToggleNotifications => self.set_config(|c| c.notify = !c.notify),
+            ToggleAutostart => self.set_config(|c| c.autostart = !c.autostart),
+            ToggleWidget => self.set_config(|c| c.widget.visible = !c.widget.visible),
+            ToggleAlwaysOnTop => {
+                self.set_config(|c| c.widget.always_on_top = !c.widget.always_on_top)
+            }
+            ToggleDark => self.set_config(|c| c.dark = !c.dark),
+            ToggleWidgetDevice(id) => self.set_config(|c| flip_id(&mut c.widget.hidden, &id)),
+            ToggleTrayDevice(id) => self.set_config(|c| flip_id(&mut c.tray.shown, &id)),
+            ResetWidgetPosition => self.reset_widget_position(),
+        }
+    }
+
     pub fn refresh(&self) {
         let _ = self.cmd.send(Command::Refresh);
     }
@@ -149,7 +182,22 @@ impl App {
                 });
                 *ready.borrow_mut() = Some(w)
             },
-            move |size| ui::main_window(&app, size),
+            move |size| {
+                let action_app = app.clone();
+                let dispatch: ui::Dispatch = Rc::new(move |action| action_app.dispatch(action));
+                ui::main_window(
+                    ui::MainView {
+                        config: &app.config.get(),
+                        devices: &app.devices.get(),
+                        tab: app.tab.get(),
+                        tray_available: app.tray.borrow().is_some(),
+                        logo: app.logo.as_ref(),
+                    },
+                    app.scroll.clone(),
+                    &dispatch,
+                    size,
+                )
+            },
         );
     }
 
@@ -167,7 +215,7 @@ impl App {
             WindowOptions {
                 title: ui::WIDGET_TITLE.into(),
                 width: ui::WIDGET_W,
-                height: ui::widget_height(ui::widget_rows(self).len()),
+                height: ui::widget_height(ui::widget_rows(&cfg, &self.devices.get()).count()),
                 position: cfg.widget.position,
                 resizable: false,
                 decorations: false,
@@ -188,13 +236,16 @@ impl App {
                 }
                 *ready.borrow_mut() = Some(w);
             },
-            move |size| ui::widget(&app, size),
+            move |size| ui::widget(&app.config.get(), &app.devices.get(), size),
         );
     }
 
     fn fit_widget(&self) {
         if let Some(w) = open(&self.widget_win) {
-            w.resize(ui::WIDGET_W, ui::widget_height(ui::widget_rows(self).len()));
+            w.resize(
+                ui::WIDGET_W,
+                ui::widget_height(ui::widget_rows(&self.config.get(), &self.devices.get()).count()),
+            );
         }
     }
 
@@ -211,7 +262,7 @@ impl App {
     fn on_snapshot(&self, states: Vec<DeviceState>, alerts: &mut LowBatteryAlerts) {
         let cfg = self.config.get();
         let prev = self.devices.get();
-        let rows_before = ui::widget_row_count(&prev, &cfg);
+        let rows_before = ui::widget_rows(&cfg, &prev).count();
         if cfg.notify {
             for s in alerts.check(&states, cfg.low_threshold) {
                 let level = s.status.level.unwrap_or(0);
@@ -229,7 +280,7 @@ impl App {
         if prev == states {
             return;
         }
-        let rows_after = ui::widget_row_count(&states, &cfg);
+        let rows_after = ui::widget_rows(&cfg, &states).count();
         if let Some(tray) = self.tray.borrow().as_ref() {
             tray.update(&states, &cfg);
         }

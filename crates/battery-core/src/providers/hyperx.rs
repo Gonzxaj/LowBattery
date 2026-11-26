@@ -11,12 +11,11 @@ use crate::hid::{query, HidIo};
 use crate::{BatteryStatus, Charge, DeviceKind};
 
 const TIMEOUT_MS: u64 = 500;
-/// Extra output-report sizes retried when the bare request gets no answer.
-const PADS: [usize; 2] = [64, 32];
-
 /// Ask `req` and return the first reply `accept` takes. Ok(None) = silence.
 fn ask<T>(io: &dyn HidIo, req: &[u8], accept: impl FnMut(&[u8]) -> Option<T>) -> Option<T> {
-    query(io, req, &PADS, TIMEOUT_MS, accept).ok().flatten()
+    query(io, req, &[req.len(), 64, 32], TIMEOUT_MS, accept)
+        .ok()
+        .flatten()
 }
 
 fn connected(level: Option<u8>, charge: Charge) -> BatteryStatus {
@@ -182,15 +181,14 @@ fn stinger_battery(r: &[u8]) -> bool {
 /// several reads because it can return the previous report first.
 fn stinger_exchange(io: &dyn HidIo, cmd: &[u8], ps: bool, good: impl Fn(&[u8]) -> bool) -> Option<Vec<u8>> {
     for size in STINGER_SIZES {
-        let req = crate::hid::pad_report(cmd, size);
-        if io.send_feature(&req).is_err() {
+        if crate::hid::send_feature_report(io, cmd, size).is_err() {
             continue;
         }
         for _ in 0..if ps { 10 } else { 1 } {
             std::thread::sleep(std::time::Duration::from_millis(20));
-            let mut buf = vec![0u8; size];
-            buf[0] = 0xFF;
-            let Ok(n) = io.get_feature(&mut buf) else { break };
+            let Ok((buf, n)) = crate::hid::get_feature_report(io, 0xFF, size) else {
+                break;
+            };
             let r = &buf[..n.min(size)];
             if r.len() >= 13 && (!ps || good(r)) {
                 return Some(r.to_vec());

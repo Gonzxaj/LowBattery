@@ -1,7 +1,7 @@
 //! Views. Pure functions of (state, palette) -> widget tree; all mutations go
 //! through `App` so config persistence and side effects stay in one place.
 
-use crate::App;
+use std::rc::Rc;
 use battery_core::config::{Config, Lang};
 use battery_core::monitor::DeviceState;
 use battery_core::{Charge, DeviceKind, Link};
@@ -169,10 +169,39 @@ fn pct(level: Option<u8>) -> String {
 
 // ---------------------------------------------------------------- main window
 
-pub fn main_window(app: &App, view: Size) -> BoxedWidget {
-    let cfg = app.config.get();
+#[derive(Clone)]
+pub enum UiAction {
+    SelectTab(u8),
+    Refresh,
+    OpenLog,
+    SetPollInterval(u64),
+    SetLowThreshold(u8),
+    SetWidgetOpacity(f32),
+    SetLanguage(Lang),
+    ToggleNotifications,
+    ToggleAutostart,
+    ToggleWidget,
+    ToggleAlwaysOnTop,
+    ToggleDark,
+    ToggleWidgetDevice(String),
+    ToggleTrayDevice(String),
+    ResetWidgetPosition,
+}
+
+pub struct MainView<'a> {
+    pub config: &'a Config,
+    pub devices: &'a [DeviceState],
+    pub tab: u8,
+    pub tray_available: bool,
+    pub logo: Option<&'a creamui::ImageData>,
+}
+
+pub type Dispatch = Rc<dyn Fn(UiAction)>;
+
+pub fn main_window(model: MainView<'_>, scroll: creamui::ScrollController, dispatch: &Dispatch, view: Size) -> BoxedWidget {
+    let cfg = model.config;
     let p = Palette::get(cfg.dark);
-    let tab = app.tab.get();
+    let tab = model.tab;
     let width = view.width;
     let l = cfg.lang;
 
@@ -181,11 +210,11 @@ pub fn main_window(app: &App, view: Size) -> BoxedWidget {
         .padding(4.0)
         .background(p.card)
         .corner_radius(10.0)
-        .child(tab_button(app, &p, 0, l.t("Devices", "Dispositivos"), tab == 0))
-        .child(tab_button(app, &p, 1, l.t("Settings", "Ajustes"), tab == 1));
+        .child(tab_button(dispatch, 0, l.t("Devices", "Dispositivos"), tab == 0))
+        .child(tab_button(dispatch, 1, l.t("Settings", "Ajustes"), tab == 1));
 
     let mut header = Flex::row().full_width().height(HEADER_H).shrink(0.0).align(Align::Center).gap(12.0);
-    if let Some(logo) = &app.logo {
+    if let Some(logo) = model.logo {
         header = header.child(Box::new(creamui::Image::new(logo.clone()).fit(creamui::ImageFit::Contain).width(40.0).height(40.0)));
     }
     let header = header
@@ -193,12 +222,12 @@ pub fn main_window(app: &App, view: Size) -> BoxedWidget {
             Flex::column()
                 .gap(2.0)
                 .child(Box::new(Text::new("lowbattery").font_size(22.0).bold(true).color(p.text)))
-                .child(text(summary(l, &app.devices.get(), cfg.low_threshold), 12.0, p.muted)),
+                .child(text(summary(l, model.devices, cfg.low_threshold), 12.0, p.muted)),
         ))
         .child(spacer())
         .child(Box::new(tabs));
 
-    let body: BoxedWidget = if tab == 0 { devices(app, &p, &cfg, width - 40.0) } else { settings(app, &p, &cfg, width - 40.0) };
+    let body: BoxedWidget = if tab == 0 { devices(&model, dispatch, &p, width - 40.0) } else { settings(dispatch, &p, cfg) };
 
     let mut root = Flex::column()
         .size(view.width, view.height)
@@ -208,16 +237,17 @@ pub fn main_window(app: &App, view: Size) -> BoxedWidget {
         .child(Box::new(header))
         // The list takes whatever height is left; a hand-computed height drifted
         // from the real header size and broke clipping and the scroll range.
-        .child(Box::new(ScrollView::controlled(fill_rest(width - 40.0), app.scroll.clone()).child(body)));
+        .child(Box::new(ScrollView::controlled(fill_rest(width - 40.0), scroll).child(body)));
     if tab == 0 {
         // Pinned below the list so scrolling ends at the last card.
-        root = root.child(devices_footer(app, &p, l));
+        root = root.child(devices_footer(dispatch, &p, l));
     }
     Box::new(root)
 }
 
-fn devices_footer(app: &App, p: &Palette, l: Lang) -> BoxedWidget {
-    let refresh = app.clone();
+fn devices_footer(dispatch: &Dispatch, p: &Palette, l: Lang) -> BoxedWidget {
+    let refresh = dispatch.clone();
+    let open_log = dispatch.clone();
     Box::new(
         Flex::row()
             .full_width()
@@ -227,11 +257,11 @@ fn devices_footer(app: &App, p: &Palette, l: Lang) -> BoxedWidget {
             .align(Align::Center)
             .child(text(l.t("Missing one? It's noted in the log.", "¿Falta alguno? Queda en el registro."), 12.0, p.muted))
             .child(spacer())
-            .child(Box::new(Button::styled(ButtonVariant::Secondary, ButtonSize::Sm, l.t("View log", "Ver registro"), ButtonState::Normal, || {
-                crate::os::open_file(&crate::logfile::path())
+            .child(Box::new(Button::styled(ButtonVariant::Secondary, ButtonSize::Sm, l.t("View log", "Ver registro"), ButtonState::Normal, move || {
+                open_log(UiAction::OpenLog)
             })))
             .child(Box::new(Button::styled(ButtonVariant::Primary, ButtonSize::Sm, l.t("Refresh", "Actualizar"), ButtonState::Normal, move || {
-                refresh.refresh()
+                refresh(UiAction::Refresh)
             }))),
     )
 }
@@ -248,17 +278,17 @@ fn summary(lang: Lang, states: &[DeviceState], threshold: u8) -> String {
     }
 }
 
-fn tab_button(app: &App, _p: &Palette, idx: u8, label: &str, active: bool) -> BoxedWidget {
-    let (tab, scroll) = (app.tab.clone(), app.scroll.clone());
+fn tab_button(dispatch: &Dispatch, idx: u8, label: &str, active: bool) -> BoxedWidget {
+    let dispatch = dispatch.clone();
     let variant = if active { ButtonVariant::Primary } else { ButtonVariant::Tertiary };
     Box::new(Button::styled(variant, ButtonSize::Sm, label, ButtonState::Normal, move || {
-        tab.set(idx);
-        scroll.set(0.0);
+        dispatch(UiAction::SelectTab(idx));
     }))
 }
 
-fn devices(app: &App, p: &Palette, cfg: &Config, width: f32) -> BoxedWidget {
-    let states = app.devices.get();
+fn devices(model: &MainView<'_>, dispatch: &Dispatch, p: &Palette, width: f32) -> BoxedWidget {
+    let states = model.devices;
+    let cfg = model.config;
     let l = cfg.lang;
     // Inside the scroll view nothing may shrink (creamui containers shrink by
     // default): squeezed cards overflow their boxes and the scroll range collapses.
@@ -286,7 +316,7 @@ fn devices(app: &App, p: &Palette, cfg: &Config, width: f32) -> BoxedWidget {
     // Battery-less generic cards go last.
     let generic = |s: &&DeviceState| s.device.provider == battery_core::diag::GENERIC;
     for s in states.iter().filter(|s| !generic(s)).chain(states.iter().filter(generic)) {
-        col = col.child(device_card(app, p, cfg, s, width));
+        col = col.child(device_card(model, dispatch, p, s, width));
     }
     Box::new(col)
 }
@@ -317,27 +347,21 @@ fn dot(color: Color) -> BoxedWidget {
     Box::new(Flex::row().size(7.0, 7.0).background(color).corner_radius(3.5))
 }
 
-/// On/off chip under a device card; `flip` toggles the setting.
-fn pill(app: &App, p: &Palette, label: &str, on: bool, flip: impl Fn(&mut Config) + Clone + 'static) -> BoxedWidget {
-    let toggle = app.clone();
+/// On/off chip under a device card.
+fn pill(dispatch: &Dispatch, p: &Palette, label: &str, on: bool, action: UiAction) -> BoxedWidget {
+    let dispatch = dispatch.clone();
     let (bg, fg, border) = if on { (p.accent.mix(p.card, 0.82), p.accent, p.accent.mix(p.card, 0.55)) } else { (p.card, p.muted, p.line) };
     Box::new(
         creamui::RawButton::new(
             creamui::Style::new().padding("4px 10px").background(bg).border(border, 1.0).corner_radius(999.0),
-            move || toggle.set_config(flip.clone()),
+            move || dispatch(action.clone()),
         )
         .child(text(label, 11.0, fg)),
     )
 }
 
-/// Adds `id` to `set` if absent, removes it otherwise.
-fn flip_id(set: &mut std::collections::BTreeSet<String>, id: &str) {
-    if !set.remove(id) {
-        set.insert(id.to_owned());
-    }
-}
-
-fn device_card(app: &App, p: &Palette, cfg: &Config, s: &DeviceState, width: f32) -> BoxedWidget {
+fn device_card(model: &MainView<'_>, dispatch: &Dispatch, p: &Palette, s: &DeviceState, width: f32) -> BoxedWidget {
+    let cfg = model.config;
     let level = shown_level(s);
     let live = s.status.link == Link::Connected && s.status.level.is_some();
     let low = live && level.is_some_and(|l| l <= cfg.low_threshold);
@@ -404,13 +428,13 @@ fn device_card(app: &App, p: &Palette, cfg: &Config, s: &DeviceState, width: f32
         let id = s.device.id.clone();
         let on = !cfg.widget.hidden.contains(&id);
         let label = if on { l.t("In widget", "En widget") } else { l.t("No widget", "Sin widget") };
-        footer = footer.child(pill(app, p, label, on, move |c| flip_id(&mut c.widget.hidden, &id)));
+        footer = footer.child(pill(dispatch, p, label, on, UiAction::ToggleWidgetDevice(id)));
         // Only where a tray actually runs (Windows, Linux with an SNI host).
-        if app.tray.borrow().is_some() {
+        if model.tray_available {
             let id = s.device.id.clone();
             let on = cfg.tray.shown.contains(&id);
             let label = if on { l.t("In tray", "En bandeja") } else { l.t("No tray", "Sin bandeja") };
-            footer = footer.child(pill(app, p, label, on, move |c| flip_id(&mut c.tray.shown, &id)));
+            footer = footer.child(pill(dispatch, p, label, on, UiAction::ToggleTrayDevice(id)));
         }
     }
     let (middle, middle_h): (BoxedWidget, f32) = if generic {
@@ -487,41 +511,37 @@ fn group(p: &Palette, title: &str, rows: Vec<BoxedWidget>) -> BoxedWidget {
     )
 }
 
-fn switch(app: &App, on: bool, f: impl Fn(&mut Config) + 'static) -> BoxedWidget {
-    let app = app.clone();
-    let f = std::rc::Rc::new(f);
-    Box::new(Switch::new(on, move || {
-        let f = f.clone();
-        app.set_config(move |c| f(c))
-    }))
+fn switch(dispatch: &Dispatch, on: bool, action: UiAction) -> BoxedWidget {
+    let dispatch = dispatch.clone();
+    Box::new(Switch::new(on, move || dispatch(action.clone())))
 }
 
 /// Two-button segmented control: the active language is the filled one.
-fn lang_picker(app: &App, current: Lang) -> BoxedWidget {
+fn lang_picker(dispatch: &Dispatch, current: Lang) -> BoxedWidget {
     let button = |lang: Lang, label: &str| -> BoxedWidget {
-        let a = app.clone();
+        let send = dispatch.clone();
         let variant = if lang == current { ButtonVariant::Primary } else { ButtonVariant::Tertiary };
-        Box::new(Button::styled(variant, ButtonSize::Sm, label, ButtonState::Normal, move || a.set_config(move |c| c.lang = lang)))
+        Box::new(Button::styled(variant, ButtonSize::Sm, label, ButtonState::Normal, move || send(UiAction::SetLanguage(lang))))
     };
     Box::new(Flex::row().gap(4.0).child(button(Lang::En, "English")).child(button(Lang::Es, "Español")))
 }
 
-fn settings(app: &App, p: &Palette, cfg: &Config, _width: f32) -> BoxedWidget {
+fn settings(dispatch: &Dispatch, p: &Palette, cfg: &Config) -> BoxedWidget {
     let interval_pos = INTERVALS.iter().position(|&s| s >= cfg.poll_secs).unwrap_or(2);
-    let a = app.clone();
+    let send = dispatch.clone();
     let interval = Slider::new(interval_pos as f32 / (INTERVALS.len() - 1) as f32, move |v| {
         let secs = INTERVALS[(v * (INTERVALS.len() - 1) as f32).round() as usize];
-        a.set_config(move |c| c.poll_secs = secs)
+        send(UiAction::SetPollInterval(secs))
     });
-    let a = app.clone();
+    let send = dispatch.clone();
     let threshold = Slider::new((cfg.low_threshold as f32 - 5.0) / 45.0, move |v| {
         let t = (5.0 + v * 45.0).round() as u8;
-        a.set_config(move |c| c.low_threshold = t)
+        send(UiAction::SetLowThreshold(t))
     });
-    let a = app.clone();
+    let send = dispatch.clone();
     let opacity = Slider::new((cfg.widget.opacity - 0.3) / 0.7, move |v| {
         let o = 0.3 + v * 0.7;
-        a.set_config(move |c| c.widget.opacity = o)
+        send(UiAction::SetWidgetOpacity(o))
     });
 
     let secs = cfg.poll_secs;
@@ -537,7 +557,7 @@ fn settings(app: &App, p: &Palette, cfg: &Config, _width: f32) -> BoxedWidget {
         Lang::Es => format!("Avisar al llegar a {}%", cfg.low_threshold),
     };
 
-    let reset = app.clone();
+    let reset = dispatch.clone();
     Box::new(
         Flex::column()
             .full_width()
@@ -553,13 +573,13 @@ fn settings(app: &App, p: &Palette, cfg: &Config, _width: f32) -> BoxedWidget {
                         p,
                         l.t("Notifications", "Notificaciones"),
                         if cfg!(windows) { l.t("Windows notification once per discharge", "Aviso de Windows una vez por descarga") } else { l.t("Desktop notification once per discharge", "Aviso del escritorio una vez por descarga") }.into(),
-                        switch(app, cfg.notify, |c| c.notify = !c.notify),
+                        switch(dispatch, cfg.notify, UiAction::ToggleNotifications),
                     ),
                     row(
                         p,
                         if cfg!(windows) { l.t("Start with Windows", "Iniciar con Windows") } else { l.t("Start at login", "Iniciar con la sesión") },
                         l.t("Starts minimized to the tray", "Arranca minimizado en la bandeja").into(),
-                        switch(app, cfg.autostart, |c| c.autostart = !c.autostart),
+                        switch(dispatch, cfg.autostart, UiAction::ToggleAutostart),
                     ),
                 ],
             ))
@@ -571,7 +591,7 @@ fn settings(app: &App, p: &Palette, cfg: &Config, _width: f32) -> BoxedWidget {
                         p,
                         l.t("Show widget", "Mostrar widget"),
                         l.t("Floating panel; drag it to move it", "Panel flotante; arrastralo para moverlo").into(),
-                        switch(app, cfg.widget.visible, |c| c.widget.visible = !c.widget.visible),
+                        switch(dispatch, cfg.widget.visible, UiAction::ToggleWidget),
                     ),
                     row(
                         p,
@@ -582,21 +602,21 @@ fn settings(app: &App, p: &Palette, cfg: &Config, _width: f32) -> BoxedWidget {
                             l.t("Above other windows", "Por encima de otras ventanas")
                         }
                         .into(),
-                        switch(app, cfg.widget.always_on_top, |c| c.widget.always_on_top = !c.widget.always_on_top),
+                        switch(dispatch, cfg.widget.always_on_top, UiAction::ToggleAlwaysOnTop),
                     ),
                     row(p, l.t("Opacity", "Opacidad"), format!("{:.0}%", cfg.widget.opacity * 100.0), Box::new(opacity)),
                     row(
                         p,
                         l.t("Dark theme", "Tema oscuro"),
                         l.t("Applies to the app and the widget", "Aplica a la app y al widget").into(),
-                        switch(app, cfg.dark, |c| c.dark = !c.dark),
+                        switch(dispatch, cfg.dark, UiAction::ToggleDark),
                     ),
-                    row(p, l.t("Language", "Idioma"), "English / Español".into(), lang_picker(app, l)),
+                    row(p, l.t("Language", "Idioma"), "English / Español".into(), lang_picker(dispatch, l)),
                     row(
                         p,
                         l.t("Widget position", "Posición del widget"),
                         l.t("Back to the default corner", "Volver a la esquina por defecto").into(),
-                        Box::new(Button::new(l.t("Reset", "Restablecer"), move || reset.reset_widget_position()).corner_radius(8.0)),
+                        Box::new(Button::new(l.t("Reset", "Restablecer"), move || reset(UiAction::ResetWidgetPosition)).corner_radius(8.0)),
                     ),
                 ],
             )),
@@ -615,35 +635,24 @@ pub fn widget_height(rows: usize) -> u32 {
     (WIDGET_PAD * 2.0 + WIDGET_ROW * rows.max(1) as f32) as u32
 }
 
-fn in_widget(s: &DeviceState, cfg: &Config) -> bool {
+pub fn widget_rows<'a>(cfg: &'a Config, states: &'a [DeviceState]) -> impl Iterator<Item = &'a DeviceState> {
     // Battery-less generic cards have nothing to show in the widget.
-    s.device.provider != battery_core::diag::GENERIC && !cfg.widget.hidden.contains(&s.device.id)
+    states.iter().filter(move |s| s.device.provider != battery_core::diag::GENERIC && !cfg.widget.hidden.contains(&s.device.id))
 }
 
-pub fn widget_rows(app: &App) -> Vec<DeviceState> {
-    let cfg = app.config.get();
-    app.devices.get().into_iter().filter(|s| in_widget(s, &cfg)).collect()
-}
-
-/// How many rows the widget would show for a snapshot, without cloning it.
-pub fn widget_row_count(states: &[DeviceState], cfg: &Config) -> usize {
-    states.iter().filter(|s| in_widget(s, cfg)).count()
-}
-
-pub fn widget(app: &App, view: Size) -> BoxedWidget {
-    let cfg = app.config.get();
+pub fn widget(cfg: &Config, states: &[DeviceState], view: Size) -> BoxedWidget {
     let p = Palette::get(cfg.dark);
-    let rows = widget_rows(app);
+    let mut rows = widget_rows(cfg, states).peekable();
     let a = (cfg.widget.opacity * 255.0) as u8;
     let bg = Color::rgba(p.bg.r, p.bg.g, p.bg.b, a);
 
     let mut col = Flex::column().gap(0.0).full_width();
-    if rows.is_empty() {
+    if rows.peek().is_none() {
         col = col.child(Box::new(
             Flex::row().height(WIDGET_ROW).align(Align::Center).child(text(cfg.lang.t("No devices", "Sin dispositivos"), 12.0, p.muted)),
         ));
     }
-    for s in &rows {
+    for s in rows {
         let level = shown_level(s);
         let live = s.status.link == Link::Connected && s.status.level.is_some();
         let color = if live { p.level(level, cfg.low_threshold) } else { p.muted };

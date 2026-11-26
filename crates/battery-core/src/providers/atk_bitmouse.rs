@@ -22,8 +22,8 @@ pub fn supported(vid: u16, pid: u16) -> bool {
     vid == VID && pid == PID
 }
 
-fn request(cmd: u8) -> [u8; 64] {
-    let mut req = [0u8; 64];
+fn request(cmd: u8) -> [u8; 8] {
+    let mut req = [0u8; 8];
     req[0] = 0x08; // report id
     req[2] = 0x72;
     req[3] = 0x02; // request length
@@ -36,7 +36,7 @@ fn request(cmd: u8) -> [u8; 64] {
 
 fn command(io: &dyn HidIo, cmd: u8, timeout_ms: u64) -> Option<u8> {
     let req = request(cmd);
-    query(io, &req, &[64], timeout_ms, |r| {
+    query(io, &req, &[64, 64], timeout_ms, |r| {
         // Reply: [08][72][status][seq][00][cmd][01][value]
         if r.len() >= 8 && r[0] == 0x08 && r[1] == 0x72 && r[5] == cmd && r[2] != 0xFF {
             return Some(r[7]);

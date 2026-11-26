@@ -35,8 +35,9 @@ fn query17(io: &dyn HidIo, cmd: u8) -> Option<Vec<u8>> {
     req[0] = 0x08;
     req[1] = cmd;
     req[16] = checksum(&req);
-    query(io, &req, &[32, 64], 500, |r| {
-        (r.len() >= 17 && r[0] == 0x08 && r[1] == cmd && r[16] == checksum(r)).then(|| r[..17].to_vec())
+    query(io, &req, &[17, 32, 64], 500, |r| {
+        (r.len() >= 17 && r[0] == 0x08 && r[1] == cmd && r[16] == checksum(r))
+            .then(|| r[..17].to_vec())
     })
     .ok()
     .flatten()

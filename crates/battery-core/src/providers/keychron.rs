@@ -46,7 +46,7 @@ fn request(cmd: u8, sub: u8) -> [u8; 65] {
 /// stack kept it). Reply must start with `cmd` at payload[0].
 fn query_cmd(io: &dyn HidIo, cmd: u8, sub: u8, timeout_ms: u64) -> Option<Vec<u8>> {
     let req = request(cmd, sub);
-    query(io, &req, &[65, 64], timeout_ms, move |r| {
+    query(io, &req, &[65, 65, 64], timeout_ms, move |r| {
         // Tolerate an optional leading report-id byte.
         for off in 0..=1usize {
             if r.len() >= off + 6 && r[off] == cmd && r.get(off + 3) == Some(&sub) {
@@ -102,13 +102,13 @@ pub fn poll(io: &dyn HidIo) -> Option<BatteryStatus> {
 // ---- Nape (Link-KM) ----
 
 fn nape_request(cmd: &[u8]) -> Vec<u8> {
-    let mut req = vec![0u8; 33]; // unnumbered, 32-byte payload + id byte
-    req[1..1 + cmd.len()].copy_from_slice(cmd);
+    let mut req = vec![0]; // unnumbered report
+    req.extend_from_slice(cmd);
     req
 }
 
 fn nape_query(io: &dyn HidIo, cmd: &[u8], timeout_ms: u64) -> Option<Vec<u8>> {
-    query(io, &nape_request(cmd), &[33], timeout_ms, move |r| {
+    query(io, &nape_request(cmd), &[33, 33], timeout_ms, move |r| {
         for off in 0..=1usize {
             if r.len() >= off + cmd.len() && &r[off..off + cmd.len()] == cmd {
                 return Some(r[off..].to_vec());

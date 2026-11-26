@@ -38,8 +38,14 @@ enum Reply {
 fn gnp(io: &dyn HidIo, dst: u8, cls: u8, op: u8, timeout_ms: u64) -> Option<Reply> {
     let seq = SEQ.fetch_add(1, Ordering::Relaxed);
     let req = [0x05, dst, 0x00, seq, 0x46, cls, op];
-    query(io, &req, &[64], timeout_ms, |r| {
-        if r.len() < 6 || r[0] != 0x05 || r[1] != 0x00 || r[2] != dst || r[3] != seq || r[4] & 0xC0 != 0xC0 {
+    query(io, &req, &[req.len(), 64], timeout_ms, |r| {
+        if r.len() < 6
+            || r[0] != 0x05
+            || r[1] != 0x00
+            || r[2] != dst
+            || r[3] != seq
+            || r[4] & 0xC0 != 0xC0
+        {
             return None;
         }
         if r[5] == 0xFE {

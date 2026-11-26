@@ -30,7 +30,7 @@ fn request(cmd: u8, packets: u8) -> [u8; 20] {
 /// Battery exchange; the receiver also pushes unrelated 0x13 frames, so the
 /// reply must echo the command (top bit masked) and carry a valid trailer.
 fn exchange(io: &dyn HidIo, cmd: u8, timeout_ms: u64) -> Option<Vec<u8>> {
-    query(io, &request(cmd, 0), &[20], timeout_ms, |r| {
+    query(io, &request(cmd, 0), &[20, 20], timeout_ms, |r| {
         if r.len() < 20 || r[0] != 0x13 || (r[1] & 0x7F) != cmd {
             return None;
         }

@@ -106,11 +106,18 @@ fn g3_parse(r: &[u8]) -> Option<(u8, u8)> {
 }
 
 pub fn poll_g3(io: &dyn HidIo) -> Option<BatteryStatus> {
-    query(io, &G3_REQUEST, &[65, 11], 700, g3_parse).ok().flatten().map(|(level, charging)| BatteryStatus {
-        level: Some(level),
-        charge: if charging != 0 { Charge::Charging } else { Charge::Discharging },
-        link: Link::Connected,
-    })
+    query(io, &G3_REQUEST, &[G3_REQUEST.len(), 65, 11], 700, g3_parse)
+        .ok()
+        .flatten()
+        .map(|(level, charging)| BatteryStatus {
+            level: Some(level),
+            charge: if charging != 0 {
+                Charge::Charging
+            } else {
+                Charge::Discharging
+            },
+            link: Link::Connected,
+        })
 }
 
 #[cfg(any(windows, target_os = "linux"))]

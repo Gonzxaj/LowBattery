@@ -66,7 +66,7 @@ fn v3_packet(dir: u8, cls: u8) -> Vec<u8> {
 }
 
 fn v3_get(io: &dyn HidIo, cls: u8) -> io::Result<Option<Vec<u8>>> {
-    query(io, &v3_packet(0x80, cls), &[64], 600, move |r| {
+    query(io, &v3_packet(0x80, cls), &[64, 64], 600, move |r| {
         (r.len() >= 15 && r[0] == 0x02 && r[2] == 0x60 && r[10] == cls).then(|| r.to_vec())
     })
 }
@@ -130,7 +130,7 @@ fn poll_hs(io: &dyn HidIo) -> Option<BatteryStatus> {
 // ---------- V2 Pro 2023 (FF00, PA envelope) ----------
 
 fn pa_frame(total: u8, inner: u8, ty: u8, cmd: u8, flag: u8) -> Vec<u8> {
-    let mut b = vec![0u8; 64];
+    let mut b = vec![0u8; 12];
     b[0] = 0x02;
     b[1] = 0x80;
     b[2] = total;
@@ -144,14 +144,14 @@ fn pa_frame(total: u8, inner: u8, ty: u8, cmd: u8, flag: u8) -> Vec<u8> {
 }
 
 fn pa_remote(io: &dyn HidIo, on: bool) -> bool {
-    io.write(&pa_frame(0x07, 0x0E, 0x02, 0xE1, u8::from(on))).is_ok()
+    crate::hid::write_report(io, &pa_frame(0x07, 0x0E, 0x02, 0xE1, u8::from(on)), 64).is_ok()
 }
 
 fn pa_query(io: &dyn HidIo, cmd: u8) -> Option<u8> {
     pa_remote(io, true); // sacrificial wake
     for _ in 0..3 {
         pa_remote(io, true);
-        if io.write(&pa_frame(0x08, 0x08, 0x03, cmd, 0)).is_err() {
+        if crate::hid::write_report(io, &pa_frame(0x08, 0x08, 0x03, cmd, 0), 64).is_err() {
             break;
         }
         if let Ok(Some(v)) = read_matching(io, 150, |r| {
@@ -299,9 +299,9 @@ fn v3x_get(io: &dyn HidIo, cmd: u8) -> Option<u8> {
         req[62] = crc;
         io.send_feature(&req).ok()?;
         std::thread::sleep(Duration::from_millis(60));
-        let mut r = vec![0u8; 64];
-        r[0] = 0x07;
-        let Ok(n) = io.get_feature(&mut r) else { continue };
+        let Ok((r, n)) = crate::hid::get_feature_report(io, 0x07, 64) else {
+            continue;
+        };
         if n < 63 || r[2] != txid || r[7] != 0x07 || r[8] != cmd || r[6] < 2 {
             continue;
         }
